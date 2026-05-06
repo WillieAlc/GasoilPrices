@@ -1,0 +1,9 @@
+{
+  "appId": "com.gasoilprices.app",
+  "appName": "Precios Combustible",
+  "webDir": "public",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  }
+}

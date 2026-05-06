@@ -1,13 +1,17 @@
 {
+  "id": "/",
   "name": "Precios diarios combustible",
   "short_name": "Combustible",
   "description": "Consulta diaria de precios de gasolina y gasóleo por municipio en España.",
+  "lang": "es-ES",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait",
   "background_color": "#f4efe7",
   "theme_color": "#6d9775",
+  "categories": ["utilities", "travel"],
   "icons": [
     {
       "src": "/favicon.svg",
