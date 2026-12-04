@@ -6,7 +6,7 @@ const HOST = "0.0.0.0";
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, "public");
 const API_BASE =
-  "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes";
+  "https://energia.serviciosmin.gob.es/ServiciosRestCarburantes/PreciosCarburantes";
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const HISTORY_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const STATION_HISTORY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
