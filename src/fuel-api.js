@@ -1,9 +1,86 @@
 const officialBase = "https://energia.serviciosmin.gob.es/ServiciosRestCarburantes/PreciosCarburantes";
 
-async function getJson(url, timeout) {
-  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(timeout) });
+async function getJson(url, timeout, signal) {
+  const deadline = AbortSignal.timeout(timeout);
+  const response = await fetch(url, {
+    cache: "no-store",
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline
+  });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
+}
+
+const historyDays = new Map();
+const madridDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit"
+});
+
+export async function loadHistoryData(query, signal) {
+  try {
+    return await getJson(`/api/history?${query}`, 12000, signal);
+  } catch {
+    signal.throwIfAborted();
+  }
+
+  const stationId = query.get("stationId");
+  const municipalityId = query.get("municipalityId");
+  const productId = query.get("productId");
+  const days = Number(query.get("days"));
+  if (!/^\d+$/.test(stationId) || !/^\d+$/.test(municipalityId) ||
+      !["1", "4"].includes(productId) || !Number.isInteger(days) || days < 7 || days > 365) {
+    throw new Error("Consulta de historico no valida.");
+  }
+
+  const today = Date.parse(`${madridDate.format(new Date())}T00:00:00Z`);
+  const pointsByDay = Array(days);
+  let next = 0;
+  let failures = 0;
+  await Promise.all(Array.from({ length: Math.min(6, days) }, async () => {
+    while (next < days) {
+      signal.throwIfAborted();
+      const index = next++;
+      const date = new Date(today - index * 86400000).toISOString().slice(0, 10);
+      const [year, month, day] = date.split("-");
+      const path = `EstacionesTerrestresHist/FiltroMunicipioProducto/${day}-${month}-${year}/${municipalityId}/${productId}`;
+      try {
+        if (index === 0) {
+          const currentPath = `EstacionesTerrestres/FiltroMunicipioProducto/${municipalityId}/${productId}`;
+          const current = await getJson(`${officialBase}/${currentPath}`, 10000, signal);
+          const row = current.ListaEESSPrecio.find((item) => String(item.IDEESS) === stationId);
+          const price = numberOrNull(row?.PrecioProducto);
+          if (price !== null && current.Fecha?.startsWith(`${day}/${month}/${year}`)) {
+            pointsByDay[index] = { date, label: `${day}/${month}`, price };
+          }
+          continue;
+        }
+        let rows = index > 0 ? historyDays.get(path) : undefined;
+        if (!rows) {
+          rows = (await getJson(`${officialBase}/${path}`, 10000, signal)).ListaEESSPrecio;
+          if (!Array.isArray(rows)) throw new Error("Respuesta oficial no valida.");
+          if (index > 0) {
+            if (historyDays.size >= 400) historyDays.delete(historyDays.keys().next().value);
+            historyDays.set(path, rows);
+          }
+        }
+        const row = rows.find((item) => String(item.IDEESS) === stationId);
+        const price = numberOrNull(row?.PrecioProducto);
+        if (price !== null) pointsByDay[index] = { date, label: `${day}/${month}`, price };
+      } catch {
+        signal.throwIfAborted();
+        failures++;
+      }
+    }
+  }));
+  const points = pointsByDay.filter(Boolean).reverse();
+  if (!points.length && failures) throw new Error("No se pudo cargar el hist\u00f3rico.");
+  return {
+    points,
+    partial: failures > 0,
+    stats: {
+      latestPrice: points.at(-1)?.price ?? null,
+      minPrice: points.length ? Math.min(...points.map((point) => point.price)) : null
+    }
+  };
 }
 
 async function withOfficialFallback(path, officialPath, transform, message) {

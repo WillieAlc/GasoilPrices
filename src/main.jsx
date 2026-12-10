@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { loadProvincesData, loadMunicipalitiesData, loadPricesData } from "./fuel-api";
+import { loadProvincesData, loadMunicipalitiesData, loadPricesData, loadHistoryData } from "./fuel-api";
 
 const selectionStorageKey = "fuel-app-selection";
 const favoritesStorageKey = "fuel-app-favorites";
@@ -878,6 +878,7 @@ function HistoryPage({ appConfig }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const controller = new AbortController();
     async function loadHistory() {
       setLoading(true);
       setError("");
@@ -889,22 +890,17 @@ function HistoryPage({ appConfig }) {
           productId,
           days: String(days)
         });
-        const response = await fetch(`/api/history?${query.toString()}`, { cache: "no-store" });
-        const payload = await response.json();
-
-        if (!response.ok) {
-          throw new Error(payload.error || "No se pudo cargar el hist\u00f3rico.");
-        }
-
-        setData(payload);
+        const payload = await loadHistoryData(query, controller.signal);
+        if (!controller.signal.aborted) setData(payload);
       } catch (loadError) {
-        setError(loadError.message);
+        if (!controller.signal.aborted) setError(loadError.message);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }
 
     loadHistory();
+    return () => controller.abort();
   }, [days, municipalityId, productId, stationId]);
 
   return (
@@ -967,6 +963,7 @@ function HistoryPage({ appConfig }) {
           <article className="fuel-card">{"Cargando hist\u00f3rico..."}</article>
         ) : (
           <section className="history-card">
+            {data?.partial && <p>{"Algunos d\u00edas del hist\u00f3rico no se pudieron consultar."}</p>}
             <Chart points={data?.points ?? []} />
           </section>
         )}

@@ -21724,10 +21724,85 @@
 
   // src/fuel-api.js
   var officialBase = "https://energia.serviciosmin.gob.es/ServiciosRestCarburantes/PreciosCarburantes";
-  async function getJson(url, timeout) {
-    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(timeout) });
+  async function getJson(url, timeout, signal) {
+    const deadline = AbortSignal.timeout(timeout);
+    const response = await fetch(url, {
+      cache: "no-store",
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline
+    });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
+  }
+  var historyDays = /* @__PURE__ */ new Map();
+  var madridDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Madrid",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  });
+  async function loadHistoryData(query, signal) {
+    try {
+      return await getJson(`/api/history?${query}`, 12e3, signal);
+    } catch {
+      signal.throwIfAborted();
+    }
+    const stationId = query.get("stationId");
+    const municipalityId = query.get("municipalityId");
+    const productId = query.get("productId");
+    const days = Number(query.get("days"));
+    if (!/^\d+$/.test(stationId) || !/^\d+$/.test(municipalityId) || !["1", "4"].includes(productId) || !Number.isInteger(days) || days < 7 || days > 365) {
+      throw new Error("Consulta de historico no valida.");
+    }
+    const today = Date.parse(`${madridDate.format(/* @__PURE__ */ new Date())}T00:00:00Z`);
+    const pointsByDay = Array(days);
+    let next = 0;
+    let failures = 0;
+    await Promise.all(Array.from({ length: Math.min(6, days) }, async () => {
+      while (next < days) {
+        signal.throwIfAborted();
+        const index = next++;
+        const date = new Date(today - index * 864e5).toISOString().slice(0, 10);
+        const [year, month, day] = date.split("-");
+        const path = `EstacionesTerrestresHist/FiltroMunicipioProducto/${day}-${month}-${year}/${municipalityId}/${productId}`;
+        try {
+          if (index === 0) {
+            const currentPath = `EstacionesTerrestres/FiltroMunicipioProducto/${municipalityId}/${productId}`;
+            const current = await getJson(`${officialBase}/${currentPath}`, 1e4, signal);
+            const row2 = current.ListaEESSPrecio.find((item) => String(item.IDEESS) === stationId);
+            const price2 = numberOrNull(row2?.PrecioProducto);
+            if (price2 !== null && current.Fecha?.startsWith(`${day}/${month}/${year}`)) {
+              pointsByDay[index] = { date, label: `${day}/${month}`, price: price2 };
+            }
+            continue;
+          }
+          let rows = index > 0 ? historyDays.get(path) : void 0;
+          if (!rows) {
+            rows = (await getJson(`${officialBase}/${path}`, 1e4, signal)).ListaEESSPrecio;
+            if (!Array.isArray(rows)) throw new Error("Respuesta oficial no valida.");
+            if (index > 0) {
+              if (historyDays.size >= 400) historyDays.delete(historyDays.keys().next().value);
+              historyDays.set(path, rows);
+            }
+          }
+          const row = rows.find((item) => String(item.IDEESS) === stationId);
+          const price = numberOrNull(row?.PrecioProducto);
+          if (price !== null) pointsByDay[index] = { date, label: `${day}/${month}`, price };
+        } catch {
+          signal.throwIfAborted();
+          failures++;
+        }
+      }
+    }));
+    const points = pointsByDay.filter(Boolean).reverse();
+    if (!points.length && failures) throw new Error("No se pudo cargar el hist\xF3rico.");
+    return {
+      points,
+      partial: failures > 0,
+      stats: {
+        latestPrice: points.at(-1)?.price ?? null,
+        minPrice: points.length ? Math.min(...points.map((point) => point.price)) : null
+      }
+    };
   }
   async function withOfficialFallback(path, officialPath, transform, message) {
     try {
@@ -22529,6 +22604,7 @@
     const [error, setError] = (0, import_react.useState)("");
     const [loading, setLoading] = (0, import_react.useState)(true);
     (0, import_react.useEffect)(() => {
+      const controller = new AbortController();
       async function loadHistory() {
         setLoading(true);
         setError("");
@@ -22539,19 +22615,16 @@
             productId,
             days: String(days)
           });
-          const response = await fetch(`/api/history?${query.toString()}`, { cache: "no-store" });
-          const payload = await response.json();
-          if (!response.ok) {
-            throw new Error(payload.error || "No se pudo cargar el hist\xF3rico.");
-          }
-          setData(payload);
+          const payload = await loadHistoryData(query, controller.signal);
+          if (!controller.signal.aborted) setData(payload);
         } catch (loadError) {
-          setError(loadError.message);
+          if (!controller.signal.aborted) setError(loadError.message);
         } finally {
-          setLoading(false);
+          if (!controller.signal.aborted) setLoading(false);
         }
       }
       loadHistory();
+      return () => controller.abort();
     }, [days, municipalityId, productId, stationId]);
     return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "app-shell history-shell", children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "page-shell", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", { className: "history-header", children: [
@@ -22598,7 +22671,10 @@
         },
         range.value
       )) }),
-      error ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("article", { className: "error-panel", children: error }) : loading ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("article", { className: "fuel-card", children: "Cargando hist\xF3rico..." }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("section", { className: "history-card", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Chart, { points: data?.points ?? [] }) }),
+      error ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("article", { className: "error-panel", children: error }) : loading ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("article", { className: "fuel-card", children: "Cargando hist\xF3rico..." }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", { className: "history-card", children: [
+        data?.partial && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: "Algunos d\xEDas del hist\xF3rico no se pudieron consultar." }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Chart, { points: data?.points ?? [] })
+      ] }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Footer, { version: appConfig.version })
     ] }) });
   }
