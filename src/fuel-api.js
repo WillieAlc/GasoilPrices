@@ -15,6 +15,17 @@ const madridDate = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit"
 });
 
+async function getHistoryRows(date, municipalityId, productId, signal) {
+  const [year, month, day] = date.split("-");
+  const path = `EstacionesTerrestresHist/FiltroMunicipioProducto/${day}-${month}-${year}/${municipalityId}/${productId}`;
+  if (historyDays.has(path)) return historyDays.get(path);
+  const { ListaEESSPrecio: rows } = await getJson(`${officialBase}/${path}`, 10000, signal);
+  if (!Array.isArray(rows)) throw new Error("Respuesta oficial no valida.");
+  if (historyDays.size >= 400) historyDays.delete(historyDays.keys().next().value);
+  historyDays.set(path, rows);
+  return rows;
+}
+
 export async function loadHistoryData(query, signal) {
   try {
     return await getJson(`/api/history?${query}`, 12000, signal);
@@ -41,7 +52,6 @@ export async function loadHistoryData(query, signal) {
       const index = next++;
       const date = new Date(today - index * 86400000).toISOString().slice(0, 10);
       const [year, month, day] = date.split("-");
-      const path = `EstacionesTerrestresHist/FiltroMunicipioProducto/${day}-${month}-${year}/${municipalityId}/${productId}`;
       try {
         if (index === 0) {
           const currentPath = `EstacionesTerrestres/FiltroMunicipioProducto/${municipalityId}/${productId}`;
@@ -53,15 +63,7 @@ export async function loadHistoryData(query, signal) {
           }
           continue;
         }
-        let rows = index > 0 ? historyDays.get(path) : undefined;
-        if (!rows) {
-          rows = (await getJson(`${officialBase}/${path}`, 10000, signal)).ListaEESSPrecio;
-          if (!Array.isArray(rows)) throw new Error("Respuesta oficial no valida.");
-          if (index > 0) {
-            if (historyDays.size >= 400) historyDays.delete(historyDays.keys().next().value);
-            historyDays.set(path, rows);
-          }
-        }
+        const rows = await getHistoryRows(date, municipalityId, productId, signal);
         const row = rows.find((item) => String(item.IDEESS) === stationId);
         const price = numberOrNull(row?.PrecioProducto);
         if (price !== null) pointsByDay[index] = { date, label: `${day}/${month}`, price };
@@ -117,10 +119,10 @@ function numberOrNull(value) {
   return input && Number.isFinite(number) ? number : null;
 }
 
-export function loadPricesData(query) {
+export async function loadPricesData(query) {
   const municipalityId = query.get("municipalityId");
   const provinceId = query.get("provinceId");
-  return withOfficialFallback(`/api/prices?${query}`,
+  const data = await withOfficialFallback(`/api/prices?${query}`,
     `EstacionesTerrestres/FiltroMunicipio/${encodeURIComponent(municipalityId)}`, (data) => {
       const rows = data.ListaEESSPrecio.filter((row) =>
         row.IDProvincia === provinceId && row.IDMunicipio === municipalityId &&
@@ -155,4 +157,28 @@ export function loadPricesData(query) {
         }))
       };
     }, "No se pudieron cargar los precios.");
+
+  const sourceDate = data.sourceTimestampFormatted?.slice(0, 10);
+  const today = madridDate.format(new Date());
+  if (sourceDate !== today.split("-").reverse().join("/")) return data;
+
+  const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86400000)
+    .toISOString().slice(0, 10);
+  const results = await Promise.all(data.results.map(async (result) => {
+    if (!result.stations.some((station) => station.priceChange == null)) return result;
+    try {
+      const rows = await getHistoryRows(yesterday, encodeURIComponent(municipalityId), result.productId);
+      const prices = new Map(rows.map((row) => [String(row.IDEESS), numberOrNull(row.PrecioProducto)]));
+      const stations = result.stations.map((station) => {
+        const yesterdayPrice = prices.get(String(station.id));
+        if (station.priceChange != null || yesterdayPrice == null) return station;
+        const priceChange = Number((station.price - yesterdayPrice).toFixed(3));
+        return { ...station, yesterdayPrice, priceChange };
+      });
+      return { ...result, stations };
+    } catch {
+      return result;
+    }
+  }));
+  return { ...data, results };
 }

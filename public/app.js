@@ -21740,6 +21740,16 @@
     month: "2-digit",
     day: "2-digit"
   });
+  async function getHistoryRows(date, municipalityId, productId, signal) {
+    const [year, month, day] = date.split("-");
+    const path = `EstacionesTerrestresHist/FiltroMunicipioProducto/${day}-${month}-${year}/${municipalityId}/${productId}`;
+    if (historyDays.has(path)) return historyDays.get(path);
+    const { ListaEESSPrecio: rows } = await getJson(`${officialBase}/${path}`, 1e4, signal);
+    if (!Array.isArray(rows)) throw new Error("Respuesta oficial no valida.");
+    if (historyDays.size >= 400) historyDays.delete(historyDays.keys().next().value);
+    historyDays.set(path, rows);
+    return rows;
+  }
   async function loadHistoryData(query, signal) {
     try {
       return await getJson(`/api/history?${query}`, 12e3, signal);
@@ -21763,7 +21773,6 @@
         const index = next++;
         const date = new Date(today - index * 864e5).toISOString().slice(0, 10);
         const [year, month, day] = date.split("-");
-        const path = `EstacionesTerrestresHist/FiltroMunicipioProducto/${day}-${month}-${year}/${municipalityId}/${productId}`;
         try {
           if (index === 0) {
             const currentPath = `EstacionesTerrestres/FiltroMunicipioProducto/${municipalityId}/${productId}`;
@@ -21775,15 +21784,7 @@
             }
             continue;
           }
-          let rows = index > 0 ? historyDays.get(path) : void 0;
-          if (!rows) {
-            rows = (await getJson(`${officialBase}/${path}`, 1e4, signal)).ListaEESSPrecio;
-            if (!Array.isArray(rows)) throw new Error("Respuesta oficial no valida.");
-            if (index > 0) {
-              if (historyDays.size >= 400) historyDays.delete(historyDays.keys().next().value);
-              historyDays.set(path, rows);
-            }
-          }
+          const rows = await getHistoryRows(date, municipalityId, productId, signal);
           const row = rows.find((item) => String(item.IDEESS) === stationId);
           const price = numberOrNull(row?.PrecioProducto);
           if (price !== null) pointsByDay[index] = { date, label: `${day}/${month}`, price };
@@ -21837,19 +21838,19 @@
     const number = Number(input);
     return input && Number.isFinite(number) ? number : null;
   }
-  function loadPricesData(query) {
+  async function loadPricesData(query) {
     const municipalityId = query.get("municipalityId");
     const provinceId = query.get("provinceId");
-    return withOfficialFallback(
+    const data = await withOfficialFallback(
       `/api/prices?${query}`,
       `EstacionesTerrestres/FiltroMunicipio/${encodeURIComponent(municipalityId)}`,
-      (data) => {
-        const rows = data.ListaEESSPrecio.filter((row) => row.IDProvincia === provinceId && row.IDMunicipio === municipalityId && row["Tipo Venta"]?.trim().toUpperCase() === "P");
+      (data2) => {
+        const rows = data2.ListaEESSPrecio.filter((row) => row.IDProvincia === provinceId && row.IDMunicipio === municipalityId && row["Tipo Venta"]?.trim().toUpperCase() === "P");
         const fuels = [
           ["Precio Gasolina 95 E5", "Gasolina 95 E5", "1"],
           ["Precio Gasoleo A", "Gas\xF3leo A Habitual", "4"]
         ];
-        const results = fuels.map(([id, name, productId]) => {
+        const results2 = fuels.map(([id, name, productId]) => {
           const stations = rows.flatMap((row) => {
             const price = numberOrNull(row[id]);
             if (price === null) return [];
@@ -21871,9 +21872,9 @@
           return { id, name, productId, averagePrice, stations };
         });
         return {
-          sourceTimestampFormatted: data.Fecha?.replace(/:\d{2}$/, ""),
-          results,
-          summary: results.map(({ id, name, productId, averagePrice }) => ({
+          sourceTimestampFormatted: data2.Fecha?.replace(/:\d{2}$/, ""),
+          results: results2,
+          summary: results2.map(({ id, name, productId, averagePrice }) => ({
             id,
             name,
             productId,
@@ -21883,6 +21884,27 @@
       },
       "No se pudieron cargar los precios."
     );
+    const sourceDate = data.sourceTimestampFormatted?.slice(0, 10);
+    const today = madridDate.format(/* @__PURE__ */ new Date());
+    if (sourceDate !== today.split("-").reverse().join("/")) return data;
+    const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
+    const results = await Promise.all(data.results.map(async (result) => {
+      if (!result.stations.some((station) => station.priceChange == null)) return result;
+      try {
+        const rows = await getHistoryRows(yesterday, encodeURIComponent(municipalityId), result.productId);
+        const prices = new Map(rows.map((row) => [String(row.IDEESS), numberOrNull(row.PrecioProducto)]));
+        const stations = result.stations.map((station) => {
+          const yesterdayPrice = prices.get(String(station.id));
+          if (station.priceChange != null || yesterdayPrice == null) return station;
+          const priceChange = Number((station.price - yesterdayPrice).toFixed(3));
+          return { ...station, yesterdayPrice, priceChange };
+        });
+        return { ...result, stations };
+      } catch {
+        return result;
+      }
+    }));
+    return { ...data, results };
   }
 
   // src/main.jsx
