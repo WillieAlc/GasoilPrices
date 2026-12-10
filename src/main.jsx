@@ -762,15 +762,11 @@ function HomePage({ appConfig }) {
   );
 }
 
-function buildCoordinates(points, width, height, padding) {
-  const prices = points.map((point) => point.price);
-  const min = Math.min(...prices);
-  const max = Math.max(...prices);
-  const spread = max - min || 0.001;
-  const stepX = points.length === 1 ? 0 : (width - padding * 2) / (points.length - 1);
+function buildCoordinates(points, width, height, padding, min, spread) {
+  const stepX = (width - padding * 2) / Math.max(1, points.length - 1);
 
   return points.map((point, index) => ({
-    x: padding + stepX * index,
+    x: points.length === 1 ? width / 2 : padding + stepX * index,
     y: height - padding - ((point.price - min) / spread) * (height - padding * 2),
     label: point.label
   }));
@@ -806,16 +802,19 @@ function Chart({ points }) {
     return <div className="chart-empty">{"No hay suficientes datos hist\u00f3ricos para esta estaci\u00f3n."}</div>;
   }
 
-  const coordinates = buildCoordinates(points, width, height, padding);
   const prices = points.map((point) => point.price);
   const min = Math.min(...prices);
   const max = Math.max(...prices);
-  const spread = max - min || 0.001;
+  const isFlat = min === max;
+  const axisMin = isFlat ? min - 0.002 : min;
+  const axisMax = isFlat ? max + 0.002 : max;
+  const spread = axisMax - axisMin;
+  const coordinates = buildCoordinates(points, width, height, padding, axisMin, spread);
   const linePath = buildSmoothLine(coordinates);
   const areaPath = `${linePath} L ${coordinates[coordinates.length - 1].x} ${height - padding} L ${coordinates[0].x} ${height - padding} Z`;
   const ticks = [0, 1, 2, 3].map((step) => {
     const ratio = step / 3;
-    const value = max - spread * ratio;
+    const value = axisMax - spread * ratio;
     const y = padding + (height - padding * 2) * ratio;
     return { value, y };
   });
@@ -847,8 +846,14 @@ function Chart({ points }) {
           </g>
         ))}
 
-        <path d={areaPath} fill="url(#areaGradient)" />
-        <path d={linePath} fill="none" stroke="url(#lineGradient)" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round" />
+        {coordinates.length === 1 ? (
+          <circle cx={coordinates[0].x} cy={coordinates[0].y} r="3" fill="#5b9b6b" />
+        ) : (
+          <>
+            <path d={areaPath} fill="url(#areaGradient)" />
+            <path d={linePath} fill="none" stroke={isFlat ? "#5b9b6b" : "url(#lineGradient)"} strokeWidth="4" strokeLinejoin="round" strokeLinecap="round" />
+          </>
+        )}
 
         {xMarks.map((mark) => (
           <text key={mark.x} x={mark.x} y={height - 8} textAnchor="middle" className="axis-label">

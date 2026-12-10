@@ -22518,14 +22518,10 @@
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Footer, { version: appConfig.version })
     ] }) });
   }
-  function buildCoordinates(points, width, height, padding) {
-    const prices = points.map((point) => point.price);
-    const min = Math.min(...prices);
-    const max = Math.max(...prices);
-    const spread = max - min || 1e-3;
-    const stepX = points.length === 1 ? 0 : (width - padding * 2) / (points.length - 1);
+  function buildCoordinates(points, width, height, padding, min, spread) {
+    const stepX = (width - padding * 2) / Math.max(1, points.length - 1);
     return points.map((point, index) => ({
-      x: padding + stepX * index,
+      x: points.length === 1 ? width / 2 : padding + stepX * index,
       y: height - padding - (point.price - min) / spread * (height - padding * 2),
       label: point.label
     }));
@@ -22553,16 +22549,19 @@
     if (points.length === 0) {
       return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "chart-empty", children: "No hay suficientes datos hist\xF3ricos para esta estaci\xF3n." });
     }
-    const coordinates = buildCoordinates(points, width, height, padding);
     const prices = points.map((point) => point.price);
     const min = Math.min(...prices);
     const max = Math.max(...prices);
-    const spread = max - min || 1e-3;
+    const isFlat = min === max;
+    const axisMin = isFlat ? min - 2e-3 : min;
+    const axisMax = isFlat ? max + 2e-3 : max;
+    const spread = axisMax - axisMin;
+    const coordinates = buildCoordinates(points, width, height, padding, axisMin, spread);
     const linePath = buildSmoothLine(coordinates);
     const areaPath = `${linePath} L ${coordinates[coordinates.length - 1].x} ${height - padding} L ${coordinates[0].x} ${height - padding} Z`;
     const ticks = [0, 1, 2, 3].map((step) => {
       const ratio = step / 3;
-      const value = max - spread * ratio;
+      const value = axisMax - spread * ratio;
       const y = padding + (height - padding * 2) * ratio;
       return { value, y };
     });
@@ -22583,8 +22582,10 @@
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("line", { x1: padding, x2: width - padding, y1: tick.y, y2: tick.y, className: "grid-line" }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("text", { x: "8", y: tick.y + 4, className: "axis-label", children: tick.value.toFixed(3).replace(".", ",") })
       ] }, tick.y)),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: areaPath, fill: "url(#areaGradient)" }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: linePath, fill: "none", stroke: "url(#lineGradient)", strokeWidth: "4", strokeLinejoin: "round", strokeLinecap: "round" }),
+      coordinates.length === 1 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: coordinates[0].x, cy: coordinates[0].y, r: "3", fill: "#5b9b6b" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: areaPath, fill: "url(#areaGradient)" }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: linePath, fill: "none", stroke: isFlat ? "#5b9b6b" : "url(#lineGradient)", strokeWidth: "4", strokeLinejoin: "round", strokeLinecap: "round" })
+      ] }),
       xMarks.map((mark) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("text", { x: mark.x, y: height - 8, textAnchor: "middle", className: "axis-label", children: mark.label }, mark.x))
     ] }) });
   }
