@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { loadProvincesData, loadMunicipalitiesData, loadPricesData } from "./fuel-api";
 
 const selectionStorageKey = "fuel-app-selection";
 const favoritesStorageKey = "fuel-app-favorites";
@@ -556,11 +557,7 @@ function HomePage({ appConfig }) {
   useEffect(() => {
     async function loadProvinces() {
       try {
-        const response = await fetch("/api/filters", { cache: "no-store" });
-        const payload = await response.json();
-        if (!response.ok) {
-          throw new Error(payload.error || "No se pudieron cargar las provincias.");
-        }
+        const payload = await loadProvincesData();
         setProvinces(payload);
       } catch (loadError) {
         setError(loadError.message);
@@ -574,13 +571,7 @@ function HomePage({ appConfig }) {
     async function loadMunicipalities() {
       setFiltersLoading(true);
       try {
-        const response = await fetch(`/api/filters/municipalities?provinceId=${selectedProvinceId}`, {
-          cache: "no-store"
-        });
-        const payload = await response.json();
-        if (!response.ok) {
-          throw new Error(payload.error || "No se pudieron cargar los municipios.");
-        }
+        const payload = await loadMunicipalitiesData(selectedProvinceId);
         setMunicipalities(payload);
         if (selectedMunicipalityId && !payload.some((item) => item.id === selectedMunicipalityId)) {
           setSelectedMunicipalityId("");
@@ -622,11 +613,7 @@ function HomePage({ appConfig }) {
           provinceId: selectedProvinceId,
           municipalityId: selectedMunicipalityId
         });
-        const response = await fetch(`/api/prices?${query.toString()}`, { cache: "no-store" });
-        const payload = await response.json();
-        if (!response.ok) {
-          throw new Error(payload.error || "No se pudo cargar la informaci\u00f3n.");
-        }
+        const payload = await loadPricesData(query);
         setData(payload);
       } catch (loadError) {
         setError(loadError.message);

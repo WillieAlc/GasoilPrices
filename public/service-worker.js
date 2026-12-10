@@ -1,4 +1,4 @@
-const CACHE_NAME = "fuel-prices-shell-v1";
+const CACHE_NAME = "fuel-prices-shell-v2";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -44,15 +44,6 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (requestUrl.pathname.startsWith("/api/")) {
-    event.respondWith(
-      fetch(event.request)
-        .then((networkResponse) => {
-          const copy = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          return networkResponse;
-        })
-        .catch(() => caches.match(event.request))
-    );
     return;
   }
 
